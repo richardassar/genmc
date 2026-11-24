@@ -147,7 +147,10 @@ void Interpreter::collectStaticAddresses()
 
 	for (auto &v : GLOBALS(*M)) {
 		char *ptr = static_cast<char *>(GVTOP(getConstantValue(&v)));
-		const uint64_t typeSize = getDataLayout().getTypeAllocSize(v.getValueType());
+		/* A zero-size global (an external array of unknown bound) gets one byte, so
+		 * that it has an address of its own */
+		const uint64_t typeSize =
+			std::max<uint64_t>(1, getDataLayout().getTypeAllocSize(v.getValueType()));
 
 		/* Record whether this is a thread local variable or not */
 		if (v.isThreadLocal()) {
