@@ -91,6 +91,32 @@ static auto loopUsesHeaderPHIsTrivially(Loop *l, PHINode *criticalPHI) -> bool
 	       !areNonCriticalPHIsUsedInBody(l, criticalPHI);
 }
 
+/*
+ * After the inversion the header runs only from the latch, so it no longer
+ * dominates the body or the loop's exits. Returns true if every use of a value
+ * defined in the header is in the header (for a PHI use, on an edge out of the
+ * header), or is a use of the critical PHI in the body, which invertLoop
+ * replaces with the initial value.
+ */
+static auto headerValuesUsedOnlyInHeader(Loop *l, PHINode *criticalPHI) -> bool
+{
+	auto *header = l->getHeader();
+	for (auto &inst : *header) {
+		for (auto &use : inst.uses()) {
+			auto *user = dyn_cast<Instruction>(use.getUser());
+			if (!user)
+				return false;
+			if (&inst == criticalPHI && inLoopBody(l, user->getParent()))
+				continue;
+			auto *phi = dyn_cast<PHINode>(user);
+			auto *bb = phi ? phi->getIncomingBlock(use) : user->getParent();
+			if (bb != header)
+				return false;
+		}
+	}
+	return true;
+}
+
 static auto getPHIConstEntryValueUsedInCond(Loop *l) -> PHINode *
 {
 	for (auto iit = l->getHeader()->begin(); auto *phi = dyn_cast<PHINode>(iit); ++iit) {
@@ -146,6 +172,10 @@ static auto invertLoop(Loop *l, PHINode *criticalPHI) -> bool
 
 	/* If header's Φ nodes are used in the loop body non-trivially, skip...*/
 	if (!loopUsesHeaderPHIsTrivially(l, criticalPHI))
+		return false;
+
+	/* If a header value is used where the header will no longer dominate, skip */
+	if (!headerValuesUsedOnlyInHeader(l, criticalPHI))
 		return false;
 
 	/*
